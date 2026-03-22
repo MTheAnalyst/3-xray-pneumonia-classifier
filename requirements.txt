@@ -1,0 +1,11 @@
+numpy>=1.24.3
+opencv-python
+scikit-learn
+scikit-image
+joblib
+matplotlib
+seaborn
+pandas
+streamlit
+scipy
+tqdm

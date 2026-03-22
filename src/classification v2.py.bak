@@ -1,0 +1,108 @@
+import os
+import time
+import joblib
+import numpy as np
+import pandas as pd  # Nécessaire pour le tableau graphique
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.svm import SVC
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
+
+# --- CONFIGURATION AUTOMATIQUE ---
+CURRENT_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(CURRENT_SCRIPT_DIR)
+FEATURES_DIR = os.path.join(PROJECT_ROOT, "data", "features")
+RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
+
+os.makedirs(RESULTS_DIR, exist_ok=True)
+
+def load_data(split_name):
+    """Charge X (features) et y (labels) depuis les fichiers .pkl"""
+    x_path = os.path.join(FEATURES_DIR, f'X_{split_name}.pkl')
+    y_path = os.path.join(FEATURES_DIR, f'y_{split_name}.pkl')
+    
+    if not os.path.exists(x_path):
+        print(f"ERREUR: Fichier introuvable {x_path}")
+        return None, None
+        
+    X = joblib.load(x_path)
+    y = joblib.load(y_path)
+    return X, y
+
+def save_classification_report_image(report_dict, title='Rapport de Classification SVM'):
+    """Génère une image PNG du rapport de classification"""
+    # Conversion du dictionnaire en DataFrame Pandas
+    df = pd.DataFrame(report_dict).transpose()
+    
+    # On enlève la ligne 'support' pour la couleur (car l'échelle est différente)
+    # mais on garde les valeurs pour l'affichage
+    df_plot = df.drop(columns=['support'])
+    
+    plt.figure(figsize=(10, 6))
+    
+    # Création de la Heatmap (Bleu = Bon score)
+    # vmin=0.5, vmax=1.0 permet de bien contraster les scores > 90%
+    sns.heatmap(df_plot, annot=True, cmap='Blues', fmt='.2%', vmin=0.8, vmax=1.0, cbar=True)
+    
+    plt.title(title, fontsize=15)
+    plt.yticks(rotation=0)
+    
+    # Sauvegarde
+    save_path = os.path.join(RESULTS_DIR, 'classification_report.png')
+    plt.savefig(save_path, bbox_inches='tight')
+    plt.close()
+    print(f"Image du rapport sauvegardée : {save_path}")
+
+def train_and_evaluate():
+    print("--- 1. CHARGEMENT DES DONNÉES ---")
+    X_train, y_train = load_data('train')
+    X_test, y_test = load_data('test')
+    
+    if X_train is None: return
+
+    # --- 2. ENTRAÎNEMENT (Training) ---
+    print("\n--- 2. ENTRAÎNEMENT DU SVM ---")
+    model = SVC(kernel='rbf', C=1.0, random_state=42)
+    
+    start_time = time.time()
+    model.fit(X_train, y_train)
+    training_time = time.time() - start_time
+    print(f"Modèle entraîné en : {training_time:.2f} s")
+
+    # --- 3. PRÉDICTION & ÉVALUATION ---
+    print("\n--- 3. ÉVALUATION SUR LE JEU DE TEST ---")
+    start_time = time.time()
+    y_pred = model.predict(X_test)
+    prediction_time = time.time() - start_time
+    
+    accuracy = accuracy_score(y_test, y_pred)
+    print(f"\n>>> PRÉCISION GLOBALE (ACCURACY) : {accuracy*100:.2f} % <<<")
+    print(f"Temps de prédiction : {prediction_time:.4f} s")
+    
+    # --- RAPPORT TEXTE ET IMAGE ---
+    target_names = ['NORMAL', 'PNEUMONIA']
+    
+    # Affiche le texte dans la console
+    print("\n--- RAPPORT DE CLASSIFICATION (TEXTE) ---")
+    print(classification_report(y_test, y_pred, target_names=target_names))
+    
+    # Génère l'image PNG (output_dict=True est la clé !)
+    report_dict = classification_report(y_test, y_pred, target_names=target_names, output_dict=True)
+    save_classification_report_image(report_dict)
+
+    # --- MATRICE DE CONFUSION ---
+    cm = confusion_matrix(y_test, y_pred)
+    plt.figure(figsize=(8, 6))
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', 
+                xticklabels=target_names, yticklabels=target_names)
+    plt.ylabel('Vrai Label')
+    plt.xlabel('Label Prédit')
+    plt.title(f'Matrice de Confusion (Acc={accuracy:.2%})')
+    
+    cm_path = os.path.join(RESULTS_DIR, 'confusion_matrix.png')
+    plt.savefig(cm_path)
+    print(f"Matrice de confusion sauvegardée : {cm_path}")
+    plt.show()
+
+if __name__ == "__main__":
+    train_and_evaluate()

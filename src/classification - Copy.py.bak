@@ -1,0 +1,88 @@
+import os
+import time
+import joblib
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.svm import SVC
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
+
+# --- CONFIGURATION AUTOMATIQUE ---
+CURRENT_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(CURRENT_SCRIPT_DIR)
+FEATURES_DIR = os.path.join(PROJECT_ROOT, "data", "features")
+RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
+
+# Création du dossier de résultats
+os.makedirs(RESULTS_DIR, exist_ok=True)
+
+def load_data(split_name):
+    """Charge X (features) et y (labels) depuis les fichiers .pkl"""
+    x_path = os.path.join(FEATURES_DIR, f'X_{split_name}.pkl')
+    y_path = os.path.join(FEATURES_DIR, f'y_{split_name}.pkl')
+    
+    if not os.path.exists(x_path):
+        print(f"ERREUR: Fichier introuvable {x_path}")
+        return None, None
+        
+    X = joblib.load(x_path)
+    y = joblib.load(y_path)
+    return X, y
+
+def train_and_evaluate():
+    print("--- 1. CHARGEMENT DES DONNÉES ---")
+    X_train, y_train = load_data('train')
+    X_test, y_test = load_data('test')
+    
+    if X_train is None: return
+
+    print(f"Train set: {X_train.shape} échantillons")
+    print(f"Test set : {X_test.shape} échantillons")
+
+    # --- 2. ENTRAÎNEMENT (Training) ---
+    print("\n--- 2. ENTRAÎNEMENT DU SVM ---")
+    # Noyau RBF (Radial Basis Function) est souvent le meilleur pour les textures complexes
+    # C=1.0 est le paramètre de régularisation standard
+    model = SVC(kernel='rbf', C=1.0, random_state=42)
+    
+    start_time = time.time()
+    model.fit(X_train, y_train)
+    training_time = time.time() - start_time
+    
+    print(f"Modèle entraîné en : {training_time:.2f} secondes")
+
+    # --- 3. PRÉDICTION & ÉVALUATION ---
+    print("\n--- 3. ÉVALUATION SUR LE JEU DE TEST ---")
+    
+    # Mesure du temps de prédiction (Argument clé vs Deep Learning)
+    start_time = time.time()
+    y_pred = model.predict(X_test)
+    prediction_time = time.time() - start_time
+    
+    accuracy = accuracy_score(y_test, y_pred)
+    print(f"\n>>> PRÉCISION GLOBALE (ACCURACY) : {accuracy*100:.2f} % <<<")
+    print(f"Temps de prédiction pour {len(y_test)} images : {prediction_time:.4f} s")
+    
+    # Rapport détaillé (Précision, Rappel, F1-Score)
+    print("\n--- RAPPORT DE CLASSIFICATION ---")
+    target_names = ['NORMAL', 'PNEUMONIA']
+    print(classification_report(y_test, y_pred, target_names=target_names))
+
+    # --- 4. VISUALISATION (Matrice de Confusion) ---
+    cm = confusion_matrix(y_test, y_pred)
+    
+    plt.figure(figsize=(8, 6))
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', 
+                xticklabels=target_names, yticklabels=target_names)
+    plt.ylabel('Vrai Label')
+    plt.xlabel('Label Prédit')
+    plt.title(f'Matrice de Confusion SVM (Acc={accuracy:.2%})')
+    
+    # Sauvegarde du graphe
+    save_path = os.path.join(RESULTS_DIR, 'confusion_matrix.png')
+    plt.savefig(save_path)
+    print(f"\nMatrice de confusion sauvegardée dans : {save_path}")
+    plt.show()
+
+if __name__ == "__main__":
+    train_and_evaluate()

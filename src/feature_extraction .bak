@@ -1,0 +1,136 @@
+import cv2
+import numpy as np
+import os
+import glob
+from skimage.feature import local_binary_pattern, hog
+from tqdm import tqdm
+import joblib  # pip install joblib
+
+# --- CONFIGURATION AUTOMATIQUE ---
+CURRENT_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(CURRENT_SCRIPT_DIR)
+PROCESSED_DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed")
+FEATURES_OUTPUT_PATH = os.path.join(PROJECT_ROOT, "data", "features")
+
+# --- PARAMÈTRES EXPERTS (Basés sur vos articles 2010, 2024, 2025) ---
+# LBP
+LBP_RADIUS = 1
+LBP_POINTS = 8 * LBP_RADIUS
+LBP_METHOD = 'uniform'  # Recommandé pour la robustesse (Article 1)
+
+# HOG
+HOG_ORIENTATIONS = 9
+HOG_PIXELS_PER_CELL = (16, 16)
+HOG_CELLS_PER_BLOCK = (2, 2)
+
+# --- FONCTION UTILITAIRE (ANTI-BUG ACCENTS) ---
+def read_image_safe(path):
+    """Lit une image même avec des accents dans le chemin (Windows fix)."""
+    try:
+        stream = np.fromfile(path, dtype=np.uint8)
+        img = cv2.imdecode(stream, cv2.IMREAD_GRAYSCALE) # On force le gris ici
+        return img
+    except Exception as e:
+        print(f"Erreur lecture: {e}")
+        return None
+
+# --- DESCRIPTEURS ---
+def extract_lbp_histogram(image):
+    """Extrait la texture locale (LBP)."""
+    # Calcul du pattern
+    lbp = local_binary_pattern(image, LBP_POINTS, LBP_RADIUS, method=LBP_METHOD)
+    
+    # Histogramme
+    n_bins = int(lbp.max() + 1)
+    hist, _ = np.histogram(lbp.ravel(), bins=n_bins, range=(0, n_bins))
+    
+    # Normalisation (Important pour que toutes les images soient comparables)
+    hist = hist.astype("float")
+    hist /= (hist.sum() + 1e-7)
+    return hist
+
+def extract_hog_features(image):
+    """Extrait la forme globale (HOG)."""
+    # feature_vector=True renvoie un tableau 1D prêt pour le SVM
+    features = hog(image, 
+                   orientations=HOG_ORIENTATIONS, 
+                   pixels_per_cell=HOG_PIXELS_PER_CELL,
+                   cells_per_block=HOG_CELLS_PER_BLOCK, 
+                   visualize=False, 
+                   feature_vector=True)
+    return features
+
+def extract_hybrid_features(image_path):
+    """FUSION : Texture + Forme"""
+    # 1. Lecture Sécurisée
+    img = read_image_safe(image_path)
+    if img is None: return None
+    
+    # 2. Extraction LBP
+    lbp_vec = extract_lbp_histogram(img)
+    
+    # 3. Extraction HOG
+    hog_vec = extract_hog_features(img)
+    
+    # 4. Concaténation (Fusion)
+    # C'est ce vecteur 'hybrid_vector' qui sera donné au SVM
+    hybrid_vector = np.hstack([lbp_vec, hog_vec])
+    
+    return hybrid_vector
+
+def process_and_save_features():
+    print(f"Source des images : {PROCESSED_DATA_PATH}")
+    print(f"Destination des features : {FEATURES_OUTPUT_PATH}")
+    
+    if not os.path.exists(PROCESSED_DATA_PATH):
+        print("ERREUR: Lancez d'abord preprocessing.py !")
+        return
+
+    os.makedirs(FEATURES_OUTPUT_PATH, exist_ok=True)
+
+    # Catégories: 0 = NORMAL, 1 = PNEUMONIA
+    categories = {'NORMAL': 0, 'PNEUMONIA': 1} 
+    
+    # On traite train, val et test
+    for split in ['train', 'val', 'test']:
+        print(f"\n--- Extraction pour : {split.upper()} ---")
+        X_list = [] # Les vecteurs de caractéristiques
+        y_list = [] # Les labels (0 ou 1)
+        
+        # Récupération des chemins d'images
+        image_paths_with_labels = []
+        for cat_name, label_id in categories.items():
+            folder_path = os.path.join(PROCESSED_DATA_PATH, split, cat_name)
+            # Glob safe
+            files = []
+            for ext in ['*.jpeg', '*.jpg', '*.png']:
+                files.extend(glob.glob(os.path.join(folder_path, ext)))
+            
+            for f in files:
+                image_paths_with_labels.append((f, label_id))
+        
+        if not image_paths_with_labels:
+            print(f"Attention: Pas d'images trouvées pour {split}")
+            continue
+
+        # Boucle d'extraction
+        for img_path, label in tqdm(image_paths_with_labels):
+            features = extract_hybrid_features(img_path)
+            if features is not None:
+                X_list.append(features)
+                y_list.append(label)
+        
+        # Conversion et Sauvegarde
+        X_array = np.array(X_list)
+        y_array = np.array(y_list)
+        
+        print(f"Dimensions finales pour {split}: {X_array.shape}")
+        # X_array.shape sera (nombre_images, nombre_features)
+        
+        # Sauvegarde binaire (.pkl) pour chargement rapide plus tard
+        joblib.dump(X_array, os.path.join(FEATURES_OUTPUT_PATH, f'X_{split}.pkl'))
+        joblib.dump(y_array, os.path.join(FEATURES_OUTPUT_PATH, f'y_{split}.pkl'))
+
+if __name__ == "__main__":
+    process_and_save_features()
+    print("\n--- EXTRACTION TERMINÉE ---")
